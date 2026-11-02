@@ -18,6 +18,7 @@
         <module>environment-service</module>
         <module>deployment-service</module>
         <module>notification-service</module>
+        <module>api-gateway</module>
     </modules>
 
     <properties>

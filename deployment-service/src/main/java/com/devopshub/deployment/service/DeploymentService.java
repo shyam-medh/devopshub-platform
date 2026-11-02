@@ -1,5 +1,11 @@
 package com.devopshub.deployment.service;
 
+import com.devopshub.deployment.client.EnvironmentClient;
+import com.devopshub.deployment.client.NotificationClient;
+import com.devopshub.deployment.client.ProjectClient;
+import com.devopshub.deployment.client.dto.EnvironmentDto;
+import com.devopshub.deployment.client.dto.NotificationSendDto;
+import com.devopshub.deployment.client.dto.ProjectDto;
 import com.devopshub.deployment.dto.DeploymentResponse;
 import com.devopshub.deployment.dto.DeploymentStatusUpdateRequest;
 import com.devopshub.deployment.dto.DeploymentTriggerRequest;
@@ -13,7 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
-
 /**
  * Service Layer: Encapsulates deployment pipeline orchestration, status lifecycle management,
  * and historical run queries across projects and environments.
@@ -23,23 +28,52 @@ import java.util.List;
 public class DeploymentService {
 
     private final DeploymentRepository deploymentRepository;
+    private final ProjectClient projectClient;
+    private final EnvironmentClient environmentClient;
+    private final NotificationClient notificationClient;
 
     /**
      * Caption: Constructor Injection
-     * Injects the DeploymentRepository dependency.
+     * Injects the DeploymentRepository and synchronous HTTP microservice client dependencies.
      */
-    public DeploymentService(DeploymentRepository deploymentRepository) {
+    public DeploymentService(
+            DeploymentRepository deploymentRepository,
+            ProjectClient projectClient,
+            EnvironmentClient environmentClient,
+            NotificationClient notificationClient) {
         this.deploymentRepository = deploymentRepository;
+        this.projectClient = projectClient;
+        this.environmentClient = environmentClient;
+        this.notificationClient = notificationClient;
     }
 
     /**
-     * Caption: Trigger New Deployment
-     * Initializes a new deployment execution run in PENDING status for the specified project and target environment.
+     * Caption: Trigger New Deployment with Cross-Service Verification
+     * Validates project existence in project-service and environment existence in environment-service,
+     * checks that the environment belongs to the requested project, and then persists a new execution run in PENDING status.
      *
      * @param request Validated payload containing project ID, environment ID, artifact version, and trigger metadata
      * @return DeploymentResponse The newly created deployment run details
+     * @throws ResourceNotFoundException If the project or environment does not exist
+     * @throws IllegalArgumentException If the environment does not belong to the given project
      */
     public DeploymentResponse triggerDeployment(DeploymentTriggerRequest request) {
+        // Step 1: Validate project exists via project-service HTTP call
+        ProjectDto project = projectClient.getProjectById(request.projectId())
+            .orElseThrow(() -> new ResourceNotFoundException("Cannot trigger deployment: Project not found with ID: " + request.projectId()));
+
+        // Step 2: Validate target environment exists via environment-service HTTP call
+        EnvironmentDto environment = environmentClient.getEnvironmentById(request.environmentId())
+            .orElseThrow(() -> new ResourceNotFoundException("Cannot trigger deployment: Environment not found with ID: " + request.environmentId()));
+
+        // Step 3: Validate environment belongs to the target project
+        if (!request.projectId().equals(environment.projectId())) {
+            throw new IllegalArgumentException(
+                "Environment " + request.environmentId() + " ('" + environment.name() + "') does not belong to Project " + request.projectId()
+            );
+        }
+
+        // Step 4: Persist deployment record
         Deployment deployment = new Deployment(
             request.projectId(),
             request.environmentId(),
@@ -143,6 +177,39 @@ public class DeploymentService {
         }
 
         Deployment updated = deploymentRepository.save(deployment);
+
+        // Step 5: Notify notification-service when reaching a terminal state
+        if (target == DeploymentStatus.DEPLOYED || target == DeploymentStatus.FAILED || target == DeploymentStatus.CANCELLED) {
+            dispatchDeploymentNotification(updated);
+        }
+
         return DeploymentResponse.from(updated);
+    }
+
+    /**
+     * Caption: Dispatch Alert to Notification Service
+     * Formats an alert message and triggers notification-service asynchronously/synchronously.
+     *
+     * @param deployment The updated deployment entity
+     */
+    private void dispatchDeploymentNotification(Deployment deployment) {
+        String title = "Deployment #" + deployment.getId() + " - " + deployment.getStatus();
+        String message = String.format(
+            "Deployment %d for project %d on environment %d has reached status %s (Artifact: %s). Triggered by: %s.",
+            deployment.getId(),
+            deployment.getProjectId(),
+            deployment.getEnvironmentId(),
+            deployment.getStatus(),
+            deployment.getArtifactVersion(),
+            deployment.getTriggeredBy()
+        );
+
+        NotificationSendDto alert = new NotificationSendDto(
+            deployment.getTriggeredBy(),
+            title,
+            message,
+            "IN_APP"
+        );
+        notificationClient.sendNotification(alert);
     }
 }

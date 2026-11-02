@@ -1,5 +1,11 @@
 package com.devopshub.deployment.service;
 
+import com.devopshub.deployment.client.EnvironmentClient;
+import com.devopshub.deployment.client.NotificationClient;
+import com.devopshub.deployment.client.ProjectClient;
+import com.devopshub.deployment.client.dto.EnvironmentDto;
+import com.devopshub.deployment.client.dto.NotificationSendDto;
+import com.devopshub.deployment.client.dto.ProjectDto;
 import com.devopshub.deployment.dto.DeploymentResponse;
 import com.devopshub.deployment.dto.DeploymentStatusUpdateRequest;
 import com.devopshub.deployment.dto.DeploymentTriggerRequest;
@@ -24,7 +30,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 /**
- * Unit Test: DeploymentService pipeline execution and state machine rules.
+ * Unit Test: DeploymentService pipeline execution, cross-service validation, and state machine rules.
  */
 @ExtendWith(MockitoExtension.class)
 class DeploymentServiceTest {
@@ -32,16 +38,32 @@ class DeploymentServiceTest {
     @Mock
     private DeploymentRepository deploymentRepository;
 
+    @Mock
+    private ProjectClient projectClient;
+
+    @Mock
+    private EnvironmentClient environmentClient;
+
+    @Mock
+    private NotificationClient notificationClient;
+
     @InjectMocks
     private DeploymentService deploymentService;
 
     @Test
-    @DisplayName("Should trigger deployment initializing in PENDING status")
+    @DisplayName("Should trigger deployment initializing in PENDING status when project and environment exist")
     void shouldTriggerDeployment_InPendingStatus() {
         // GIVEN
         DeploymentTriggerRequest request = new DeploymentTriggerRequest(
             1L, 2L, "v2.1.0", "shyam_lead", "Production rollout"
         );
+
+        when(projectClient.getProjectById(1L)).thenReturn(Optional.of(
+            new ProjectDto(1L, "Payment Service", "payment-service", "https://github.com/org/repo", "main", "ACTIVE")
+        ));
+        when(environmentClient.getEnvironmentById(2L)).thenReturn(Optional.of(
+            new EnvironmentDto(2L, 1L, "Staging", "STAGING", "http://staging.internal", "HEALTHY")
+        ));
 
         Deployment saved = new Deployment(1L, 2L, "v2.1.0", "shyam_lead", "Production rollout");
         saved.setId(100L);
@@ -55,7 +77,66 @@ class DeploymentServiceTest {
         assertThat(response.id()).isEqualTo(100L);
         assertThat(response.status()).isEqualTo(DeploymentStatus.PENDING);
         assertThat(response.artifactVersion()).isEqualTo("v2.1.0");
+        verify(projectClient, times(1)).getProjectById(1L);
+        verify(environmentClient, times(1)).getEnvironmentById(2L);
         verify(deploymentRepository, times(1)).save(any(Deployment.class));
+    }
+
+    @Test
+    @DisplayName("Should throw ResourceNotFoundException when target project does not exist")
+    void shouldThrowResourceNotFoundException_WhenProjectNotFound() {
+        // GIVEN
+        DeploymentTriggerRequest request = new DeploymentTriggerRequest(
+            999L, 2L, "v1.0.0", "shyam_lead", "Notes"
+        );
+        when(projectClient.getProjectById(999L)).thenReturn(Optional.empty());
+
+        // WHEN & THEN
+        assertThrows(ResourceNotFoundException.class, () ->
+            deploymentService.triggerDeployment(request)
+        );
+        verify(deploymentRepository, never()).save(any(Deployment.class));
+    }
+
+    @Test
+    @DisplayName("Should throw ResourceNotFoundException when target environment does not exist")
+    void shouldThrowResourceNotFoundException_WhenEnvironmentNotFound() {
+        // GIVEN
+        DeploymentTriggerRequest request = new DeploymentTriggerRequest(
+            1L, 999L, "v1.0.0", "shyam_lead", "Notes"
+        );
+        when(projectClient.getProjectById(1L)).thenReturn(Optional.of(
+            new ProjectDto(1L, "Payment Service", "payment-service", "https://github.com/org/repo", "main", "ACTIVE")
+        ));
+        when(environmentClient.getEnvironmentById(999L)).thenReturn(Optional.empty());
+
+        // WHEN & THEN
+        assertThrows(ResourceNotFoundException.class, () ->
+            deploymentService.triggerDeployment(request)
+        );
+        verify(deploymentRepository, never()).save(any(Deployment.class));
+    }
+
+    @Test
+    @DisplayName("Should throw IllegalArgumentException when environment belongs to a different project")
+    void shouldThrowIllegalArgumentException_WhenEnvironmentBelongsToDifferentProject() {
+        // GIVEN
+        DeploymentTriggerRequest request = new DeploymentTriggerRequest(
+            1L, 2L, "v1.0.0", "shyam_lead", "Notes"
+        );
+        when(projectClient.getProjectById(1L)).thenReturn(Optional.of(
+            new ProjectDto(1L, "Payment Service", "payment-service", "https://github.com/org/repo", "main", "ACTIVE")
+        ));
+        // Environment 2 belongs to Project 99, not Project 1
+        when(environmentClient.getEnvironmentById(2L)).thenReturn(Optional.of(
+            new EnvironmentDto(2L, 99L, "Staging", "STAGING", "http://staging.internal", "HEALTHY")
+        ));
+
+        // WHEN & THEN
+        assertThrows(IllegalArgumentException.class, () ->
+            deploymentService.triggerDeployment(request)
+        );
+        verify(deploymentRepository, never()).save(any(Deployment.class));
     }
 
     @Test
@@ -75,10 +156,11 @@ class DeploymentServiceTest {
         // THEN
         assertThat(response.status()).isEqualTo(DeploymentStatus.IN_PROGRESS);
         assertThat(response.startedAt()).isNotNull();
+        verify(notificationClient, never()).sendNotification(any());
     }
 
     @Test
-    @DisplayName("Should update status to DEPLOYED and populate completedAt timestamp")
+    @DisplayName("Should update status to DEPLOYED, record completedAt timestamp, and dispatch notification alert")
     void shouldUpdateDeploymentStatusToDeployed_AndRecordCompletedAt() {
         // GIVEN
         Deployment deployment = new Deployment(1L, 2L, "v2.1.0", "shyam_lead", "Notes");
@@ -95,6 +177,7 @@ class DeploymentServiceTest {
         // THEN
         assertThat(response.status()).isEqualTo(DeploymentStatus.DEPLOYED);
         assertThat(response.completedAt()).isNotNull();
+        verify(notificationClient, times(1)).sendNotification(any(NotificationSendDto.class));
     }
 
     @Test
@@ -113,6 +196,7 @@ class DeploymentServiceTest {
             )
         );
         verify(deploymentRepository, never()).save(any(Deployment.class));
+        verify(notificationClient, never()).sendNotification(any());
     }
 
     @Test
