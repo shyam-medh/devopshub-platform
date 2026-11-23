@@ -15,30 +15,36 @@
 
 ```mermaid
 flowchart TD
-    Client[Web UI / Developer CLI / CI-CD] -->|HTTP :8080| GW[api-gateway :8080]
+    Client["Web UI / Developer CLI / CI-CD"] -->|HTTP :8080| GW["api-gateway :8080"]
 
-    subgraph Platform Ingress & Security
-        GW -->|Correlation Filter: X-DevOpsHub-Request-Id| TRACE[Distributed Tracing]
-        GW -->|Global CORS & Reverse Proxy| PROXY[Proxy Routing Engine]
+    subgraph Ingress["Platform Ingress & Security"]
+        GW -->|X-DevOpsHub-Request-Id| TRACE["Distributed Tracing"]
+        GW -->|Global CORS & Reverse Proxy| PROXY["Proxy Routing Engine"]
     end
 
-    subgraph Microservices Fleet
-        PROXY -->|/api/projects/**| PS[project-service :8081]
-        PROXY -->|/api/auth/**| AS[auth-service :8082]
-        PROXY -->|/api/environments/**| ES[environment-service :8083]
-        PROXY -->|/api/deployments/**| DS[deployment-service :8084]
-        PROXY -->|/api/notifications/**| NS[notification-service :8085]
+    subgraph Fleet["Microservices Fleet"]
+        PROXY -->|/api/projects/**| PS["project-service :8081"]
+        PROXY -->|/api/auth/**| AS["auth-service :8082"]
+        PROXY -->|/api/environments/**| ES["environment-service :8083"]
+        PROXY -->|/api/deployments/**| DS["deployment-service :8084"]
+        PROXY -->|/api/notifications/**| NS["notification-service :8085"]
     end
 
-    subgraph Inter-Service Orchestration
+    subgraph Orchestration["Inter-Service Orchestration"]
         DS -->|1. Validate Project| PS
         DS -->|2. Validate Environment| ES
         DS -->|3. Dispatch Release Alerts| NS
     end
 
-    subgraph Shared Database Architecture (Backstage Pattern)
-        PS & AS & ES & DS & NS -->|Dedicated Schemas| DB[(PostgreSQL: devopshub)]
+    subgraph Storage["Shared Database (Backstage Pattern)"]
+        DB[("PostgreSQL: devopshub")]
     end
+
+    PS -->|Schema: projects| DB
+    AS -->|Schema: auth| DB
+    ES -->|Schema: environments| DB
+    DS -->|Schema: deployments| DB
+    NS -->|Schema: notifications| DB
 ```
 
 ---
