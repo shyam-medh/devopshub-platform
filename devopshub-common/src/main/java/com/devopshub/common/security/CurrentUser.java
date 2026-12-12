@@ -22,6 +22,12 @@ public final class CurrentUser {
         return Optional.empty();
     }
 
+    /** The caller's raw bearer token (for forwarding to other services), if the request carried one. */
+    public static Optional<String> bearerToken() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getCredentials() instanceof String token ? Optional.of(token) : Optional.empty();
+    }
+
     public static AuthenticatedUser require() {
         return get().orElseThrow(() -> DevOpsHubException.unauthorized("Authentication is required"));
     }

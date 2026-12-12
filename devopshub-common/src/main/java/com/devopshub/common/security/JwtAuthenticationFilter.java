@@ -29,9 +29,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith("Bearer ") && SecurityContextHolder.getContext().getAuthentication() == null) {
-            jwtService.parse(header.substring(7).trim()).ifPresent(user -> {
+            String token = header.substring(7).trim();
+            jwtService.parse(token).ifPresent(user -> {
+                // the raw token is kept as credentials so it can be forwarded on service-to-service calls
                 var auth = new UsernamePasswordAuthenticationToken(
-                        user, null, List.of(new SimpleGrantedAuthority("ROLE_" + user.role())));
+                        user, token, List.of(new SimpleGrantedAuthority("ROLE_" + user.role())));
                 SecurityContextHolder.getContext().setAuthentication(auth);
             });
         }

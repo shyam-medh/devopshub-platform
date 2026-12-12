@@ -1,182 +1,75 @@
 package com.devopshub.environment.entity;
 
-import com.devopshub.environment.entity.enums.EnvironmentStatus;
-import com.devopshub.environment.entity.enums.EnvironmentType;
-import jakarta.persistence.*;
+import com.devopshub.common.persistence.BaseEntity;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Table;
 
 import java.time.Instant;
-import java.util.Objects;
 
-/**
- * Domain Entity: Represents a deployment target environment associated with a project.
- * Stored in PostgreSQL database: devopshub_environments.
- */
 @Entity
-@Table(
-    name = "environments",
-    uniqueConstraints = {
-        @UniqueConstraint(name = "uk_project_environment_name", columnNames = {"project_id", "name"})
-    }
-)
-public class Environment {
+@Table(name = "environments")
+public class Environment extends BaseEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Column(name = "project_id", nullable = false)
-    private Long projectId;
-
-    @Column(name = "name", nullable = false, length = 100)
-    private String name;
+    /** id of the component in catalog-service (no foreign key across services). */
+    @Column(name = "component_id", nullable = false)
+    private Long componentId;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "type", nullable = false, length = 50)
+    @Column(nullable = false, length = 20)
     private EnvironmentType type;
 
-    @Column(name = "server_url", nullable = false, length = 255)
+    @Column(name = "server_url", nullable = false)
     private String serverUrl;
 
+    @Column(name = "health_check_path", nullable = false, length = 200)
+    private String healthCheckPath = "/actuator/health";
+
     @Enumerated(EnumType.STRING)
-    @Column(name = "status", nullable = false, length = 50)
-    private EnvironmentStatus status;
+    @Column(nullable = false, length = 20)
+    private EnvironmentStatus status = EnvironmentStatus.UNKNOWN;
 
-    @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
+    @Column(name = "last_checked_at")
+    private Instant lastCheckedAt;
 
-    @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
+    @Column(name = "last_status_change_at")
+    private Instant lastStatusChangeAt;
 
-    /**
-     * Caption: Default No-Args Constructor
-     * Required by Hibernate for entity instantiation via reflection.
-     */
-    public Environment() {
+    @Column(name = "last_response_ms")
+    private Long lastResponseMs;
+
+    protected Environment() {
     }
 
-    /**
-     * Caption: Parameterized Domain Constructor
-     * Used by the service layer to create new environment instances before persistence.
-     */
-    public Environment(Long projectId, String name, EnvironmentType type, String serverUrl, EnvironmentStatus status) {
-        this.projectId = projectId;
-        this.name = name;
+    public Environment(Long componentId, EnvironmentType type, String serverUrl, String healthCheckPath) {
+        this.componentId = componentId;
         this.type = type;
         this.serverUrl = serverUrl;
-        this.status = status != null ? status : EnvironmentStatus.UNKNOWN;
+        this.healthCheckPath = healthCheckPath;
     }
 
-    /**
-     * Caption: PrePersist Lifecycle Hook
-     * Automatically sets createdAt, updatedAt to UTC now, and defaults status to UNKNOWN if null.
-     */
-    @PrePersist
-    protected void onCreate() {
-        Instant now = Instant.now();
-        this.createdAt = now;
-        this.updatedAt = now;
-        if (this.status == null) {
-            this.status = EnvironmentStatus.UNKNOWN;
+    /** Applies a status and tracks when it actually changed. Returns true if the status changed. */
+    public boolean applyStatus(EnvironmentStatus newStatus, Instant at, Long responseMs) {
+        boolean changed = this.status != newStatus;
+        if (changed) {
+            this.lastStatusChangeAt = at;
         }
+        this.status = newStatus;
+        this.lastCheckedAt = at;
+        this.lastResponseMs = responseMs;
+        return changed;
     }
 
-    /**
-     * Caption: PreUpdate Lifecycle Hook
-     * Updates the updatedAt audit timestamp right before an UPDATE query is executed.
-     */
-    @PreUpdate
-    protected void onUpdate() {
-        this.updatedAt = Instant.now();
-    }
-
-    public Long getId() {
-        return id;
-    }
-
-    public void setId(Long id) {
-        this.id = id;
-    }
-
-    public Long getProjectId() {
-        return projectId;
-    }
-
-    public void setProjectId(Long projectId) {
-        this.projectId = projectId;
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public void setName(String name) {
-        this.name = name;
-    }
-
-    public EnvironmentType getType() {
-        return type;
-    }
-
-    public void setType(EnvironmentType type) {
-        this.type = type;
-    }
-
-    public String getServerUrl() {
-        return serverUrl;
-    }
-
-    public void setServerUrl(String serverUrl) {
-        this.serverUrl = serverUrl;
-    }
-
-    public EnvironmentStatus getStatus() {
-        return status;
-    }
-
-    public void setStatus(EnvironmentStatus status) {
-        this.status = status;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
-
-    public void setCreatedAt(Instant createdAt) {
-        this.createdAt = createdAt;
-    }
-
-    public Instant getUpdatedAt() {
-        return updatedAt;
-    }
-
-    public void setUpdatedAt(Instant updatedAt) {
-        this.updatedAt = updatedAt;
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-        Environment that = (Environment) o;
-        return Objects.equals(id, that.id);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(id);
-    }
-
-    @Override
-    public String toString() {
-        return "Environment{" +
-                "id=" + id +
-                ", projectId=" + projectId +
-                ", name='" + name + '\'' +
-                ", type=" + type +
-                ", serverUrl='" + serverUrl + '\'' +
-                ", status=" + status +
-                ", createdAt=" + createdAt +
-                ", updatedAt=" + updatedAt +
-                '}';
-    }
+    public Long getComponentId() { return componentId; }
+    public EnvironmentType getType() { return type; }
+    public String getServerUrl() { return serverUrl; }
+    public void setServerUrl(String serverUrl) { this.serverUrl = serverUrl; }
+    public String getHealthCheckPath() { return healthCheckPath; }
+    public void setHealthCheckPath(String healthCheckPath) { this.healthCheckPath = healthCheckPath; }
+    public EnvironmentStatus getStatus() { return status; }
+    public Instant getLastCheckedAt() { return lastCheckedAt; }
+    public Instant getLastStatusChangeAt() { return lastStatusChangeAt; }
+    public Long getLastResponseMs() { return lastResponseMs; }
 }

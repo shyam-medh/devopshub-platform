@@ -4,24 +4,51 @@ server:
 spring:
   application:
     name: environment-service
-
+  profiles:
+    default: local
   datasource:
-    url: jdbc:postgresql://127.0.0.1:5432/devopshub?currentSchema=environments
-    username: myuser
-    password: secret
-    driver-class-name: org.postgresql.Driver
-
+    url: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}?currentSchema=environments
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
   jpa:
+    open-in-view: false
     hibernate:
-      ddl-auto: update
-    show-sql: false
+      ddl-auto: validate
     properties:
       hibernate:
-        format_sql: true
         default_schema: environments
+        jdbc:
+          time_zone: UTC
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+  flyway:
+    default-schema: environments
+    schemas: environments
+    create-schemas: true
 
-springdoc:
-  api-docs:
-    path: /v3/api-docs
-  swagger-ui:
-    path: /swagger-ui.html
+devopshub:
+  jwt:
+    secret: ${JWT_SECRET}
+  services:
+    catalog-url: ${CATALOG_SERVICE_URL:http://localhost:8081}
+  health:
+    enabled: ${HEALTH_PROBES_ENABLED:true}
+    interval-ms: ${HEALTH_INTERVAL_MS:60000}
+    timeout-ms: 3000
+    degraded-after-ms: 1500
+    parallelism: 8
+    retention-days: 30
+  openapi:
+    description: Environments (DEV/STAGING/PRODUCTION) per component with scheduled health probing
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true

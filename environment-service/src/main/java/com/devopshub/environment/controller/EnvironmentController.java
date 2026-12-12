@@ -1,120 +1,100 @@
 package com.devopshub.environment.controller;
 
-import com.devopshub.environment.dto.EnvironmentCreateRequest;
+import com.devopshub.common.web.PageResponse;
+import com.devopshub.environment.dto.EnvironmentRequest;
 import com.devopshub.environment.dto.EnvironmentResponse;
-import com.devopshub.environment.dto.EnvironmentStatusUpdateRequest;
+import com.devopshub.environment.dto.EnvironmentUpdateRequest;
+import com.devopshub.environment.dto.HealthCheckResponse;
+import com.devopshub.environment.dto.StatusOverrideRequest;
+import com.devopshub.environment.entity.EnvironmentStatus;
+import com.devopshub.environment.entity.EnvironmentType;
 import com.devopshub.environment.service.EnvironmentService;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.util.List;
 
-/**
- * REST Controller: Exposes HTTP endpoints for environment registration,
- * status updates, catalog lookup, and deletion.
- */
 @RestController
-@RequestMapping("/api/environments")
-@Tag(name = "Environments", description = "Target deployment environment lifecycle and status management")
+@Tag(name = "Environments")
 public class EnvironmentController {
 
-    private final EnvironmentService environmentService;
+    private final EnvironmentService service;
 
-    /**
-     * Caption: Constructor Injection
-     * Injects the EnvironmentService to delegate all business logic.
-     */
-    public EnvironmentController(EnvironmentService environmentService) {
-        this.environmentService = environmentService;
+    public EnvironmentController(EnvironmentService service) {
+        this.service = service;
     }
 
-    /**
-     * Caption: POST /api/environments (Register Environment)
-     * Handles HTTP POST requests to create a new deployment environment for a project.
-     * Returns HTTP 201 Created on success.
-     */
-    @PostMapping
-    @Operation(summary = "Register a new deployment environment", description = "Creates a new environment (e.g. DEV, STAGING, PRODUCTION) tied to a project.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "201", description = "Environment successfully created"),
-        @ApiResponse(responseCode = "400", description = "Validation failed for request payload"),
-        @ApiResponse(responseCode = "409", description = "Environment with given name already exists for the project")
-    })
-    public ResponseEntity<EnvironmentResponse> createEnvironment(@Valid @RequestBody EnvironmentCreateRequest request) {
-        EnvironmentResponse response = environmentService.createEnvironment(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    @GetMapping("/api/components/{componentId}/environments")
+    public List<EnvironmentResponse> listForComponent(@PathVariable Long componentId) {
+        return service.listForComponent(componentId);
     }
 
-    /**
-     * Caption: GET /api/environments/{id} (Get Environment by ID)
-     * Handles HTTP GET requests to fetch single environment metadata by primary key ID.
-     * Returns HTTP 200 OK or 404 Not Found.
-     */
-    @GetMapping("/{id}")
-    @Operation(summary = "Fetch an environment by ID", description = "Retrieves an environment record by its unique database identifier.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "200", description = "Environment retrieved successfully"),
-        @ApiResponse(responseCode = "404", description = "Environment not found")
-    })
-    public ResponseEntity<EnvironmentResponse> getEnvironmentById(@PathVariable Long id) {
-        EnvironmentResponse response = environmentService.getEnvironmentById(id);
-        return ResponseEntity.ok(response);
+    @PostMapping("/api/components/{componentId}/environments")
+    @Operation(summary = "Add an environment (ADMIN, or maintainer of the component's owning team)")
+    public ResponseEntity<EnvironmentResponse> create(@PathVariable Long componentId,
+                                                      @Valid @RequestBody EnvironmentRequest request) {
+        EnvironmentResponse created = service.create(componentId, request);
+        var location = ServletUriComponentsBuilder.fromCurrentContextPath().path("/api/environments/{id}")
+                .buildAndExpand(created.id()).toUri();
+        return ResponseEntity.created(location).body(created);
     }
 
-    /**
-     * Caption: GET /api/environments/project/{projectId} (List Environments by Project)
-     * Handles HTTP GET requests to retrieve all deployment environments associated with a specific project.
-     * Returns HTTP 200 OK with the array of environments.
-     */
-    @GetMapping("/project/{projectId}")
-    @Operation(summary = "Fetch all environments for a project", description = "Retrieves all deployment environments registered under a specific project ID.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "200", description = "Environments retrieved successfully")
-    })
-    public ResponseEntity<List<EnvironmentResponse>> getEnvironmentsByProjectId(@PathVariable Long projectId) {
-        List<EnvironmentResponse> responses = environmentService.getEnvironmentsByProjectId(projectId);
-        return ResponseEntity.ok(responses);
+    @GetMapping("/api/environments")
+    @Operation(summary = "Fleet view: filter environments by status, type or component (e.g. status=DOWN)")
+    public PageResponse<EnvironmentResponse> search(
+            @RequestParam(required = false) EnvironmentStatus status,
+            @RequestParam(required = false) EnvironmentType type,
+            @RequestParam(required = false) Long componentId,
+            @PageableDefault(size = 20, sort = "id") Pageable pageable) {
+        return PageResponse.of(service.search(status, type, componentId, pageable), e -> e);
     }
 
-    /**
-     * Caption: PATCH /api/environments/{id}/status (Update Health Status)
-     * Handles partial HTTP PATCH requests to update the operational status of an environment.
-     * Returns HTTP 200 OK with updated entity.
-     */
-    @PatchMapping("/{id}/status")
-    @Operation(summary = "Update an environment status", description = "Updates the health status of an environment (e.g. HEALTHY, DEGRADED, DOWN).")
-    @ApiResponses({
-        @ApiResponse(responseCode = "200", description = "Environment status updated successfully"),
-        @ApiResponse(responseCode = "400", description = "Invalid status value provided"),
-        @ApiResponse(responseCode = "404", description = "Environment not found")
-    })
-    public ResponseEntity<EnvironmentResponse> updateEnvironmentStatus(
-        @PathVariable Long id,
-        @Valid @RequestBody EnvironmentStatusUpdateRequest request
-    ) {
-        EnvironmentResponse response = environmentService.updateEnvironmentStatus(id, request);
-        return ResponseEntity.ok(response);
+    @GetMapping("/api/environments/{id}")
+    public EnvironmentResponse get(@PathVariable Long id) {
+        return service.get(id);
     }
 
-    /**
-     * Caption: DELETE /api/environments/{id} (Delete Environment)
-     * Handles HTTP DELETE requests to remove an environment configuration permanently.
-     * Returns HTTP 204 No Content.
-     */
-    @DeleteMapping("/{id}")
+    @PutMapping("/api/environments/{id}")
+    public EnvironmentResponse update(@PathVariable Long id, @Valid @RequestBody EnvironmentUpdateRequest request) {
+        return service.update(id, request);
+    }
+
+    @DeleteMapping("/api/environments/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "Delete an environment", description = "Permanently removes an environment configuration by ID.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "204", description = "Environment successfully deleted"),
-        @ApiResponse(responseCode = "404", description = "Environment not found")
-    })
-    public void deleteEnvironment(@PathVariable Long id) {
-        environmentService.deleteEnvironment(id);
+    public void delete(@PathVariable Long id) {
+        service.delete(id);
+    }
+
+    @PostMapping("/api/environments/{id}/check")
+    @Operation(summary = "Probe the environment's health endpoint right now")
+    public EnvironmentResponse check(@PathVariable Long id) {
+        return service.checkNow(id);
+    }
+
+    @PatchMapping("/api/environments/{id}/status")
+    @Operation(summary = "Manually override the status (replaced by the next scheduled probe)")
+    public EnvironmentResponse overrideStatus(@PathVariable Long id, @Valid @RequestBody StatusOverrideRequest request) {
+        return service.overrideStatus(id, request);
+    }
+
+    @GetMapping("/api/environments/{id}/health-history")
+    public List<HealthCheckResponse> history(@PathVariable Long id, @RequestParam(defaultValue = "50") int limit) {
+        return service.history(id, limit);
     }
 }

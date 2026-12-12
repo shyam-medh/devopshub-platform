@@ -1,54 +1,29 @@
 package com.devopshub.environment.repository;
 
 import com.devopshub.environment.entity.Environment;
-import com.devopshub.environment.entity.enums.EnvironmentStatus;
+import com.devopshub.environment.entity.EnvironmentStatus;
+import com.devopshub.environment.entity.EnvironmentType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.Query;
 
 import java.util.List;
-import java.util.Optional;
 
-/**
- * Repository Layer: Spring Data JPA repository for the environments table in PostgreSQL.
- */
-@Repository
 public interface EnvironmentRepository extends JpaRepository<Environment, Long> {
 
-    /**
-     * Caption: Query Environments by Project ID
-     * Finds all deployment environment entities linked to a specific project.
-     *
-     * @param projectId The foreign project identifier
-     * @return List of matching Environment entities
-     */
-    List<Environment> findByProjectId(Long projectId);
+    List<Environment> findByComponentIdOrderByType(Long componentId);
 
-    /**
-     * Caption: Query Single Environment by Project ID and Name
-     * Retrieves an environment matching the unique composite key (project_id, name).
-     *
-     * @param projectId The foreign project identifier
-     * @param name The environment name (e.g., "production")
-     * @return Optional containing the Environment if found, otherwise empty
-     */
-    Optional<Environment> findByProjectIdAndName(Long projectId, String name);
+    boolean existsByComponentIdAndType(Long componentId, EnvironmentType type);
 
-    /**
-     * Caption: Check Existence by Project ID and Name
-     * Fast boolean query used to prevent duplicate environment creation within the same project.
-     *
-     * @param projectId The foreign project identifier
-     * @param name The environment name to test
-     * @return true if an environment already exists with this name for this project, false otherwise
-     */
-    boolean existsByProjectIdAndName(Long projectId, String name);
+    @Query("""
+            select e from Environment e
+            where (:status is null or e.status = :status)
+              and (:type is null or e.type = :type)
+              and (:componentId is null or e.componentId = :componentId)
+            """)
+    Page<Environment> search(EnvironmentStatus status, EnvironmentType type, Long componentId, Pageable pageable);
 
-    /**
-     * Caption: Query Environments by Health Status
-     * Filters all registered environments across the system by their operational status (e.g., DOWN).
-     *
-     * @param status The status enum value
-     * @return List of matching environments
-     */
-    List<Environment> findByStatus(EnvironmentStatus status);
+    @Query("select e.id from Environment e")
+    List<Long> findAllIds();
 }
