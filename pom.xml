@@ -23,7 +23,7 @@
         <module>devopshub-common</module>
         <module>devopshub-test-support</module>
         <module>auth-service</module>
-        <module>project-service</module>
+        <module>catalog-service</module>
         <module>environment-service</module>
         <module>deployment-service</module>
         <module>notification-service</module>
