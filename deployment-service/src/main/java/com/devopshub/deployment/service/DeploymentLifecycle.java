@@ -60,8 +60,10 @@ public class DeploymentLifecycle {
         }
         deployments.save(d);
         events.save(new DeploymentEvent(id, from, to, message, actor, now));
-        publisher.publishEvent(new DeploymentFinishedEvent(id, d.getComponentId(), d.getEnvironmentId(),
+        if (to.isFinished()) {
+            publisher.publishEvent(new DeploymentFinishedEvent(id, d.getComponentId(), d.getEnvironmentId(),
                 d.getEnvironmentType(), d.getVersionLabel(), to, d.getTriggeredByUserId(), d.getTriggeredByUsername()));
+        }
         return d;
     }
 

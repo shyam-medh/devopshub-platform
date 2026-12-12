@@ -174,6 +174,8 @@ class DeploymentApiIT extends AbstractPostgresIT {
 
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(SENT).anyMatch(s -> s.userId().equals(21L) && s.title().equals("Deployment #" + v1 + " SUCCEEDED")));
+        // intermediate states (IN_PROGRESS) must not produce "finished" notifications
+        assertThat(SENT).noneMatch(s -> s.title().equals("Deployment #" + v1 + " IN_PROGRESS"));
     }
 
     @Test
