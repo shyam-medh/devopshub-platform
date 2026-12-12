@@ -1,53 +1,52 @@
 package com.devopshub.notification.repository;
 
 import com.devopshub.notification.entity.Notification;
-import com.devopshub.notification.entity.enums.NotificationChannel;
-import com.devopshub.notification.entity.enums.NotificationStatus;
+import com.devopshub.notification.entity.NotificationChannel;
+import com.devopshub.notification.entity.NotificationStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
-/**
- * Repository Layer: Spring Data JPA repository for notifications table in PostgreSQL devopshub_notifications.
- */
-@Repository
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
 
-    /**
-     * Caption: Query Notifications by Recipient
-     * Retrieves all notifications sent to a specific user or communication channel.
-     *
-     * @param recipient The target recipient identifier (e.g. email or Slack username)
-     * @return List of matching Notification entities
-     */
-    List<Notification> findByRecipient(String recipient);
+    @Query("""
+            select n from Notification n
+            where n.recipientUserId = :userId and n.channel = com.devopshub.notification.entity.NotificationChannel.IN_APP
+              and (:unreadOnly = false or n.readAt is null)
+            """)
+    Page<Notification> inbox(Long userId, boolean unreadOnly, Pageable pageable);
 
-    /**
-     * Caption: Query Notifications by Delivery Status
-     * Filters alerts by their dispatch state (e.g. PENDING, SENT, FAILED).
-     *
-     * @param status The target NotificationStatus
-     * @return List of matching Notification entities
-     */
-    List<Notification> findByStatus(NotificationStatus status);
+    @Query("""
+            select count(n) from Notification n
+            where n.recipientUserId = :userId and n.channel = com.devopshub.notification.entity.NotificationChannel.IN_APP
+              and n.readAt is null
+            """)
+    long unreadCount(Long userId);
 
-    /**
-     * Caption: Query Notifications by Channel
-     * Filters alerts by their transport channel (e.g. EMAIL, SLACK, IN_APP).
-     *
-     * @param channel The delivery channel
-     * @return List of matching Notification entities
-     */
-    List<Notification> findByChannel(NotificationChannel channel);
+    Optional<Notification> findByIdAndRecipientUserId(Long id, Long recipientUserId);
 
-    /**
-     * Caption: Query Recipient Notifications Ordered by Timestamp
-     * Retrieves all notifications for a recipient sorted newest first.
-     *
-     * @param recipient The target recipient identifier
-     * @return Ordered list of Notification entities
-     */
-    List<Notification> findByRecipientOrderByCreatedAtDesc(String recipient);
+    @Modifying
+    @Query("""
+            update Notification n set n.readAt = :now
+            where n.recipientUserId = :userId and n.channel = com.devopshub.notification.entity.NotificationChannel.IN_APP
+              and n.readAt is null
+            """)
+    int markAllRead(Long userId, Instant now);
+
+    @Query("""
+            select n from Notification n
+            where n.status = :status and n.nextAttemptAt <= :now
+            order by n.nextAttemptAt
+            """)
+    List<Notification> findDue(NotificationStatus status, Instant now, Pageable pageable);
+
+    @Modifying
+    @Query("delete from Notification n where n.createdAt < :cutoff and (n.readAt is not null or n.channel <> com.devopshub.notification.entity.NotificationChannel.IN_APP)")
+    int deleteOld(Instant cutoff);
 }
-

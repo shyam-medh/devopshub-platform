@@ -4,25 +4,52 @@ server:
 spring:
   application:
     name: notification-service
-
+  profiles:
+    default: local
   datasource:
-    url: jdbc:postgresql://127.0.0.1:5432/devopshub?currentSchema=notifications
-    username: myuser
-    password: secret
-    driver-class-name: org.postgresql.Driver
-
+    url: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}?currentSchema=notifications
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
   jpa:
+    open-in-view: false
     hibernate:
-      ddl-auto: update
-    show-sql: false
+      ddl-auto: validate
     properties:
       hibernate:
-        format_sql: true
         default_schema: notifications
+        jdbc:
+          time_zone: UTC
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+  flyway:
+    default-schema: notifications
+    schemas: notifications
+    create-schemas: true
 
-springdoc:
-  api-docs:
-    path: /v3/api-docs
-  swagger-ui:
-    path: /swagger-ui.html
+devopshub:
+  jwt:
+    secret: ${JWT_SECRET}
+  security:
+    # internal service-to-service endpoint is protected by X-Internal-Api-Key instead of a user token
+    public-paths: /api/internal/**
+  notifications:
+    internal-api-key: ${INTERNAL_API_KEY}
+    webhook-url: ${NOTIFICATION_WEBHOOK_URL:}
+    dispatch-enabled: ${NOTIFICATION_DISPATCH_ENABLED:true}
+    dispatch-interval-ms: 5000
+    max-attempts: 4
+    retention-days: 90
+  openapi:
+    description: Notifications - per-user inbox, internal delivery API, webhook channel with retries
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true

@@ -1,104 +1,65 @@
 package com.devopshub.notification.controller;
 
+import com.devopshub.common.web.PageResponse;
 import com.devopshub.notification.dto.NotificationResponse;
-import com.devopshub.notification.dto.NotificationSendRequest;
-import com.devopshub.notification.dto.NotificationStatusUpdateRequest;
+import com.devopshub.notification.dto.UnreadCountResponse;
 import com.devopshub.notification.service.NotificationService;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
+import java.util.Map;
 
-/**
- * REST Controller: Exposes HTTP endpoints for dispatching alerts, querying inbox history,
- * and updating message delivery statuses.
- */
+/** The signed-in user's own inbox. A user can never see or modify anyone else's notifications. */
 @RestController
 @RequestMapping("/api/notifications")
-@Tag(name = "Notifications", description = "Multi-channel alerting, event dispatches, and delivery audit log")
+@Tag(name = "Notifications")
 public class NotificationController {
 
-    private final NotificationService notificationService;
+    private final NotificationService service;
 
-    /**
-     * Caption: Constructor Injection
-     * Injects the NotificationService dependency.
-     */
-    public NotificationController(NotificationService notificationService) {
-        this.notificationService = notificationService;
+    public NotificationController(NotificationService service) {
+        this.service = service;
     }
 
-    /**
-     * Caption: POST /api/notifications (Dispatch Notification)
-     * Handles HTTP POST to send an alert to a recipient over email, Slack, or in-app channels.
-     * Returns HTTP 201 Created.
-     */
-    @PostMapping
-    @Operation(summary = "Dispatch a notification alert", description = "Queues and sends a notification message across email, Slack, or in-app channels.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "201", description = "Notification successfully dispatched"),
-        @ApiResponse(responseCode = "400", description = "Validation failed for request payload")
-    })
-    public ResponseEntity<NotificationResponse> sendNotification(@Valid @RequestBody NotificationSendRequest request) {
-        NotificationResponse response = notificationService.sendNotification(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    @GetMapping
+    public PageResponse<NotificationResponse> inbox(
+            @RequestParam(defaultValue = "false") boolean unread,
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
+        return PageResponse.of(service.inbox(unread, pageable), n -> n);
     }
 
-    /**
-     * Caption: GET /api/notifications/{id} (Get Notification by ID)
-     * Handles HTTP GET to fetch single alert details and delivery timestamps by ID.
-     * Returns HTTP 200 OK or 404 Not Found.
-     */
-    @GetMapping("/{id}")
-    @Operation(summary = "Get notification by ID", description = "Retrieves an individual notification alert by its primary key ID.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "200", description = "Notification retrieved successfully"),
-        @ApiResponse(responseCode = "404", description = "Notification not found")
-    })
-    public ResponseEntity<NotificationResponse> getNotificationById(@PathVariable Long id) {
-        NotificationResponse response = notificationService.getNotificationById(id);
-        return ResponseEntity.ok(response);
+    @GetMapping("/unread-count")
+    public UnreadCountResponse unreadCount() {
+        return new UnreadCountResponse(service.unreadCount());
     }
 
-    /**
-     * Caption: GET /api/notifications/recipient/{recipient} (List Recipient Notifications)
-     * Handles HTTP GET to retrieve notification history for a specific recipient.
-     * Returns HTTP 200 OK.
-     */
-    @GetMapping("/recipient/{recipient}")
-    @Operation(summary = "List notifications by recipient", description = "Retrieves all notification messages sent to a recipient handle or email address.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "200", description = "Notifications retrieved successfully")
-    })
-    public ResponseEntity<List<NotificationResponse>> getNotificationsByRecipient(@PathVariable String recipient) {
-        List<NotificationResponse> responses = notificationService.getNotificationsByRecipient(recipient);
-        return ResponseEntity.ok(responses);
+    @PatchMapping("/{id}/read")
+    public NotificationResponse markRead(@PathVariable Long id) {
+        return service.markRead(id);
     }
 
-    /**
-     * Caption: PATCH /api/notifications/{id}/status (Update Delivery Status)
-     * Handles partial HTTP PATCH requests to update message delivery state (e.g. SENT, FAILED).
-     * Returns HTTP 200 OK.
-     */
-    @PatchMapping("/{id}/status")
-    @Operation(summary = "Update notification status", description = "Updates the dispatch status of an existing notification.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "200", description = "Notification status updated successfully"),
-        @ApiResponse(responseCode = "400", description = "Invalid status value provided"),
-        @ApiResponse(responseCode = "404", description = "Notification not found")
-    })
-    public ResponseEntity<NotificationResponse> updateNotificationStatus(
-        @PathVariable Long id,
-        @Valid @RequestBody NotificationStatusUpdateRequest request
-    ) {
-        NotificationResponse response = notificationService.updateNotificationStatus(id, request);
-        return ResponseEntity.ok(response);
+    @PostMapping("/read-all")
+    @Operation(summary = "Mark every unread notification as read")
+    public Map<String, Integer> markAllRead() {
+        return Map.of("updated", service.markAllRead());
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable Long id) {
+        service.delete(id);
     }
 }
-
