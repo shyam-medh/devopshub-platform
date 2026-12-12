@@ -3,6 +3,8 @@ package com.devopshub.common.security;
 import com.devopshub.common.web.RequestIdFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -19,6 +21,7 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.CorsConfigurationSource;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -52,7 +55,15 @@ public class JwtSecurityConfiguration {
     public SecurityFilterChain devopsHubSecurityFilterChain(
             HttpSecurity http,
             JwtService jwtService,
+            @Qualifier("corsConfigurationSource") ObjectProvider<CorsConfigurationSource> corsSource,
             @Value("${devopshub.security.public-paths:}") String[] publicPaths) throws Exception {
+        corsSource.ifAvailable(source -> {
+            try {
+                http.cors(c -> c.configurationSource(source));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))

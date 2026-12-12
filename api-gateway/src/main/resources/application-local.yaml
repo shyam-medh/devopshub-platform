@@ -1,0 +1,4 @@
+# Local development defaults ONLY. Real environments must provide these through env vars.
+devopshub:
+  jwt:
+    secret: ${JWT_SECRET:local-dev-only-secret-change-me-0123456789abcdef}

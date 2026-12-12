@@ -2,35 +2,26 @@ package com.devopshub.gateway.config;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.servlet.config.annotation.CorsRegistry;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
-/**
- * Configuration: Cross-Origin Resource Sharing (CORS) rules.
- * Allows frontend developer portals and CLI dashboards to consume APIs across origins.
- */
+import java.util.List;
+
+/** CORS lives at the edge only: the browser UI talks to the gateway, never to the services. */
 @Configuration
 public class CorsConfig {
 
-    /**
-     * Caption: Global CORS WebMvcConfigurer Bean
-     * Configures universal CORS headers, permissible HTTP verbs, and exposed correlation headers.
-     *
-     * @return WebMvcConfigurer configured with global CORS mappings
-     */
     @Bean
-    public WebMvcConfigurer corsConfigurer() {
-        return new WebMvcConfigurer() {
-            @Override
-            public void addCorsMappings(CorsRegistry registry) {
-                registry.addMapping("/**")
-                    .allowedOriginPatterns("*")
-                    .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-                    .allowedHeaders("*")
-                    .exposedHeaders("X-DevOpsHub-Request-Id", "Authorization")
-                    .maxAge(3600);
-            }
-        };
+    public CorsConfigurationSource corsConfigurationSource(GatewayProperties props) {
+        CorsConfiguration config = new CorsConfiguration();
+        config.setAllowedOrigins(props.corsAllowedOrigins());
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-DevOpsHub-Request-Id"));
+        config.setExposedHeaders(List.of("Location", "X-DevOpsHub-Request-Id", "Retry-After"));
+        config.setMaxAge(3600L);
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/**", config);
+        return source;
     }
 }
-

@@ -1,97 +1,78 @@
+# DevOpsHub — Internal Developer Platform
 
-# DevOpsHub: Enterprise Developer Operations Platform 🚀
+DevOpsHub is a self-hosted **Internal Developer Platform**: one place where engineering teams register what they
+run, see where it runs and whether it is healthy, ship releases with guard-rails, and get told what happened.
 
-[![Java](https://img.shields.io/badge/Java-21-orange.svg)](https://openjdk.org/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.1-brightgreen.svg)](https://spring.io/projects/spring-boot)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-blue.svg)](https://www.postgresql.org/)
-[![Docker](https://img.shields.io/badge/Docker%20Compose-Ready-blue.svg)](https://www.docker.com/)
-[![Tests](https://img.shields.io/badge/Tests-40%20Passed-success.svg)]()
+| Capability | What you get |
+|---|---|
+| **Service catalog** | Components (services, libraries, websites, pipelines), systems, ownership by team, tags, search, a cycle-checked dependency graph and a *blast-radius* view ("what breaks if this goes down"), `catalog-info.yaml` import |
+| **Environments** | DEV / STAGING / PRODUCTION targets per component with scheduled health probing, history and status-change events |
+| **Deployments** | Release state machine, one active deploy per environment, role rules per environment, DOWN-environment guard, cancel, one-click rollback, full audit trail, "what is running where" |
+| **Notifications** | Per-user inbox (unread/read), retrying webhook channel (Slack-compatible) |
+| **Identity & access** | Users, teams with maintainer/member roles, JWT access tokens, rotating refresh tokens, login lockout |
 
-> **DevOpsHub** is a cloud-native **Internal Developer Platform (IDP) and Control Plane** inspired by Spotify Backstage. It centralizes service cataloging, multi-stage infrastructure monitoring, release pipeline executions, and multi-channel incident alerting across engineering teams.
-
----
-
-## 🏛️ System Architecture
+## Architecture
 
 ```mermaid
-flowchart TD
-    Client["Web UI / Developer CLI / CI-CD"] -->|HTTP :8080| GW["api-gateway :8080"]
-
-    subgraph Ingress["Platform Ingress & Security"]
-        GW -->|X-DevOpsHub-Request-Id| TRACE["Distributed Tracing"]
-        GW -->|Global CORS & Reverse Proxy| PROXY["Proxy Routing Engine"]
-    end
-
-    subgraph Fleet["Microservices Fleet"]
-        PROXY -->|/api/projects/**| PS["project-service :8081"]
-        PROXY -->|/api/auth/**| AS["auth-service :8082"]
-        PROXY -->|/api/environments/**| ES["environment-service :8083"]
-        PROXY -->|/api/deployments/**| DS["deployment-service :8084"]
-        PROXY -->|/api/notifications/**| NS["notification-service :8085"]
-    end
-
-    subgraph Orchestration["Inter-Service Orchestration"]
-        DS -->|1. Validate Project| PS
-        DS -->|2. Validate Environment| ES
-        DS -->|3. Dispatch Release Alerts| NS
-    end
-
-    subgraph Storage["Shared Database (Backstage Pattern)"]
-        DB[("PostgreSQL: devopshub")]
-    end
-
-    PS -->|Schema: projects| DB
-    AS -->|Schema: auth| DB
-    ES -->|Schema: environments| DB
-    DS -->|Schema: deployments| DB
-    NS -->|Schema: notifications| DB
+flowchart LR
+    UI["Web UI / CLI / CI"] --> GW["api-gateway :8080<br/>JWT check · CORS · rate limit"]
+    GW --> AUTH["auth-service :8082"]
+    GW --> CAT["catalog-service :8081"]
+    GW --> ENV["environment-service :8083"]
+    GW --> DEP["deployment-service :8084"]
+    GW --> NOT["notification-service :8085"]
+    ENV -- "component lookup" --> CAT
+    DEP -- "component / environment lookup" --> CAT
+    DEP --> ENV
+    DEP -- "internal API key" --> NOT
+    AUTH & CAT & ENV & DEP & NOT --> DB[("PostgreSQL<br/>one schema per service")]
 ```
 
----
+* Each service owns its schema (Flyway migrations, `ddl-auto: validate`) and never reads another service's tables.
+* Identity travels in a signed JWT (user id, role, team ids, maintained team ids). Every service validates it —
+  the gateway is not the only line of defence.
+* Only the gateway is published by `docker compose`; `/api/internal/**` is never routed.
 
-## 📦 Microservices Directory
+## Quick start
 
-
-| Service                    | Port   | Database Schema | Responsibility                                                                                            |
-| ---------------------------- | -------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
-| **`api-gateway`**          | `8080` | N/A             | Central ingress reverse proxy, distributed tracing (`X-DevOpsHub-Request-Id`), and global CORS.           |
-| **`project-service`**      | `8081` | `projects`      | Service catalog, Git repository registry, project lifecycle status (`ACTIVE`, `MAINTENANCE`, `ARCHIVED`). |
-| **`auth-service`**         | `8082` | `auth`          | User identity, BCrypt password hashing, and JWT token issuance.                                           |
-| **`environment-service`**  | `8083` | `environments`  | Infrastructure targets (`DEVELOPMENT`, `STAGING`, `PRODUCTION`), server URLs, and health state.           |
-| **`deployment-service`**   | `8084` | `deployments`   | Release pipeline executions, deployment state machine, and peer-service validation.                       |
-| **`notification-service`** | `8085` | `notifications` | Multi-channel alert dispatching (Email, Slack, In-App, Webhooks).                                         |
-
----
-
-## 🚀 Quickstart & Local Setup
-
-### Prerequisites
-
-- Java 21+
-- Maven 3.9+
-- Docker & Docker Compose
-
-### 1. Boot Database with Isolated Schemas
+Requirements: Docker. (For development: JDK 21 and Maven 3.9+.)
 
 ```bash
-docker compose up -d
+cp .env.example .env        # then edit the secrets (JWT_SECRET must be 32+ bytes)
+docker compose up --build
 ```
-
-*Automatically initializes the single `devopshub` PostgreSQL database with all 5 isolated namespace schemas (`projects`, `auth`, `environments`, `deployments`, `notifications`).*
-
-### 2. Build & Run Tests Across All 6 Microservices
 
 ```bash
-mvn clean test
+# log in as the seeded admin (ADMIN_USERNAME / ADMIN_PASSWORD from .env)
+curl -s localhost:8080/api/auth/login -H 'Content-Type: application/json' \
+     -d '{"username":"admin","password":"<your ADMIN_PASSWORD>"}'
 ```
 
-*Executes all 40 automated unit, slice, and mockito tests.*
+* Platform health: `GET http://localhost:8080/api/gateway/status`
+* API docs per service: `/swagger-ui.html` on each service's port when running it locally.
 
-### 3. Start the API Gateway
+## Develop
 
 ```bash
-cd api-gateway
-mvn spring-boot:run
+mvn verify                     # unit tests + Testcontainers integration tests (needs Docker)
+mvn -pl auth-service spring-boot:run     # local profile: DB 127.0.0.1:5432, dev-only secrets
 ```
 
-*Access Gateway Diagnostics and Route Directory at `http://localhost:8080/api/gateway/status`.*
+Each service has a `local` profile (`application-local.yaml`) with development-only defaults; every other
+profile requires `DB_*`, `JWT_SECRET`, `INTERNAL_API_KEY` from the environment.
+
+## Repository layout
+
+```
+devopshub-common/        shared error model, JWT security, request-id, base entity, service HTTP clients
+devopshub-test-support/  Testcontainers PostgreSQL base class for integration tests
+auth-service/            users, teams, tokens
+catalog-service/         components, systems, dependencies, import
+environment-service/     environments + health probing
+deployment-service/      deployments, pipeline, rollback
+notification-service/    inbox + webhook channel
+api-gateway/             edge: routing, auth, CORS, rate limiting, platform status
+SYSTEM_DESIGN.md         design, rules and roadmap
+```
+
+See [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) for the domain rules, API summary and what is planned next.
