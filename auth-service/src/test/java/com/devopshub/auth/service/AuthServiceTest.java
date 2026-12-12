@@ -1,132 +1,167 @@
 package com.devopshub.auth.service;
 
-import com.devopshub.auth.dto.AuthRequest;
-import com.devopshub.auth.dto.AuthResponse;
+import com.devopshub.auth.config.AuthProperties;
+import com.devopshub.auth.dto.LoginRequest;
+import com.devopshub.auth.dto.RefreshRequest;
 import com.devopshub.auth.dto.RegisterRequest;
+import com.devopshub.auth.dto.TokenResponse;
+import com.devopshub.auth.dto.UserResponse;
+import com.devopshub.auth.entity.RefreshToken;
+import com.devopshub.auth.entity.Role;
 import com.devopshub.auth.entity.User;
-import com.devopshub.auth.exception.DuplicateResourceException;
+import com.devopshub.auth.repository.RefreshTokenRepository;
+import com.devopshub.auth.repository.TeamMembershipRepository;
 import com.devopshub.auth.repository.UserRepository;
-import com.devopshub.auth.security.JwtUtil;
-import org.junit.jupiter.api.DisplayName;
+import com.devopshub.common.error.DevOpsHubException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-/**
- * Unit Test: AuthService authentication and registration logic verification.
- */
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
 
-    @Mock
-    private UserRepository userRepository;
+    private static final Instant NOW = Instant.parse("2026-01-01T10:00:00Z");
 
-    @Mock
-    private PasswordEncoder passwordEncoder;
+    @Mock UserRepository users;
+    @Mock RefreshTokenRepository refreshTokens;
+    @Mock TeamMembershipRepository memberships;
+    @Mock TokenService tokenService;
 
-    @Mock
-    private JwtUtil jwtUtil;
+    private final PasswordEncoder encoder = new BCryptPasswordEncoder(4);
+    private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    private AuthService service;
 
-    @InjectMocks
-    private AuthService authService;
+    @BeforeEach
+    void setUp() {
+        service = new AuthService(users, refreshTokens, memberships, tokenService, encoder,
+                new AuthProperties(7, 3, 15), clock);
+    }
 
-    @Test
-    @DisplayName("Should register new user and issue JWT when username is unique")
-    void shouldRegisterUser_WhenUsernameIsUnique() {
-        // GIVEN
-        RegisterRequest request = new RegisterRequest("shyam_lead", "secret123", "ADMIN");
-        when(userRepository.existsByUsername("shyam_lead")).thenReturn(false);
-        when(passwordEncoder.encode("secret123")).thenReturn("$2a$10$hashedPasswordValue");
-
-        User savedUser = new User("shyam_lead", "$2a$10$hashedPasswordValue", "ADMIN");
-        savedUser.setId(1L);
-        when(userRepository.save(any(User.class))).thenReturn(savedUser);
-        when(jwtUtil.generateToken("shyam_lead", "ADMIN")).thenReturn("fake.jwt.token");
-
-        // WHEN
-        AuthResponse response = authService.register(request);
-
-        // THEN
-        assertThat(response).isNotNull();
-        assertThat(response.getToken()).isEqualTo("fake.jwt.token");
-        assertThat(response.getUsername()).isEqualTo("shyam_lead");
-        assertThat(response.getRole()).isEqualTo("ADMIN");
-        verify(userRepository, times(1)).save(any(User.class));
+    private User user(String name, String rawPassword) {
+        return new User(name, name + "@x.io", encoder.encode(rawPassword), Role.USER);
     }
 
     @Test
-    @DisplayName("Should throw DuplicateResourceException when registering existing username")
-    void shouldThrowDuplicateResourceException_WhenUsernameAlreadyExists() {
-        // GIVEN
-        RegisterRequest request = new RegisterRequest("existing_user", "password123", "USER");
-        when(userRepository.existsByUsername("existing_user")).thenReturn(true);
+    void registerAlwaysCreatesPlainUserAndLowercasesNames() {
+        when(users.existsByUsername("alice")).thenReturn(false);
+        when(users.existsByEmail("alice@x.io")).thenReturn(false);
+        when(users.save(any(User.class))).thenAnswer(i -> i.getArgument(0));
 
-        // WHEN & THEN
-        assertThrows(DuplicateResourceException.class, () ->
-            authService.register(request)
-        );
-        verify(userRepository, never()).save(any(User.class));
+        UserResponse response = service.register(new RegisterRequest("Alice", "Alice@X.io", "Password1"));
+
+        ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+        verify(users).save(saved.capture());
+        assertThat(saved.getValue().getRole()).isEqualTo(Role.USER);
+        assertThat(saved.getValue().getUsername()).isEqualTo("alice");
+        assertThat(saved.getValue().getPasswordHash()).isNotEqualTo("Password1").startsWith("$2");
+        assertThat(response.role()).isEqualTo(Role.USER);
     }
 
     @Test
-    @DisplayName("Should authenticate and return JWT token when credentials are valid")
-    void shouldAuthenticateAndReturnToken_WhenCredentialsAreValid() {
-        // GIVEN
-        AuthRequest request = new AuthRequest("shyam_lead", "secret123");
-        User user = new User("shyam_lead", "$2a$10$hashedPasswordValue", "ADMIN");
-        user.setId(1L);
+    void registerRejectsDuplicateUsername() {
+        when(users.existsByUsername("alice")).thenReturn(true);
 
-        when(userRepository.findByUsername("shyam_lead")).thenReturn(Optional.of(user));
-        when(passwordEncoder.matches("secret123", "$2a$10$hashedPasswordValue")).thenReturn(true);
-        when(jwtUtil.generateToken("shyam_lead", "ADMIN")).thenReturn("valid.jwt.token");
-
-        // WHEN
-        AuthResponse response = authService.login(request);
-
-        // THEN
-        assertThat(response).isNotNull();
-        assertThat(response.getToken()).isEqualTo("valid.jwt.token");
-        assertThat(response.getUsername()).isEqualTo("shyam_lead");
+        assertThatThrownBy(() -> service.register(new RegisterRequest("alice", "a@x.io", "Password1")))
+                .isInstanceOf(DevOpsHubException.class)
+                .extracting(e -> ((DevOpsHubException) e).getCode()).isEqualTo("USERNAME_TAKEN");
     }
 
     @Test
-    @DisplayName("Should throw BadCredentialsException when password does not match")
-    void shouldThrowBadCredentialsException_WhenPasswordDoesNotMatch() {
-        // GIVEN
-        AuthRequest request = new AuthRequest("shyam_lead", "wrongPassword");
-        User user = new User("shyam_lead", "$2a$10$hashedPasswordValue", "USER");
+    void loginSucceedsAndResetsFailureCounter() {
+        User u = user("alice", "Password1");
+        u.setFailedLoginAttempts(2);
+        when(users.findByUsername("alice")).thenReturn(Optional.of(u));
+        TokenResponse tokens = new TokenResponse("a", "r", "Bearer", 900, UserResponse.from(u));
+        when(tokenService.issue(u)).thenReturn(tokens);
 
-        when(userRepository.findByUsername("shyam_lead")).thenReturn(Optional.of(user));
-        when(passwordEncoder.matches("wrongPassword", "$2a$10$hashedPasswordValue")).thenReturn(false);
-
-        // WHEN & THEN
-        assertThrows(BadCredentialsException.class, () ->
-            authService.login(request)
-        );
-        verify(jwtUtil, never()).generateToken(any(), any());
+        assertThat(service.login(new LoginRequest("Alice", "Password1"))).isSameAs(tokens);
+        assertThat(u.getFailedLoginAttempts()).isZero();
     }
 
     @Test
-    @DisplayName("Should throw BadCredentialsException when username does not exist")
-    void shouldThrowBadCredentialsException_WhenUserDoesNotExist() {
-        // GIVEN
-        AuthRequest request = new AuthRequest("unknown_user", "password");
-        when(userRepository.findByUsername("unknown_user")).thenReturn(Optional.empty());
+    void loginUnknownUserIsUnauthorized() {
+        when(users.findByUsername(anyString())).thenReturn(Optional.empty());
 
-        // WHEN & THEN
-        assertThrows(BadCredentialsException.class, () ->
-            authService.login(request)
-        );
+        assertThatThrownBy(() -> service.login(new LoginRequest("ghost", "whatever1")))
+                .isInstanceOfSatisfying(DevOpsHubException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
+    }
+
+    @Test
+    void repeatedWrongPasswordsLockTheAccount() {
+        User u = user("alice", "Password1");
+        when(users.findByUsername("alice")).thenReturn(Optional.of(u));
+
+        for (int i = 0; i < 3; i++) {
+            assertThatThrownBy(() -> service.login(new LoginRequest("alice", "wrong-pass1")))
+                    .isInstanceOfSatisfying(DevOpsHubException.class,
+                            e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
+        }
+
+        assertThat(u.isLocked(NOW)).isTrue();
+        assertThatThrownBy(() -> service.login(new LoginRequest("alice", "Password1")))
+                .isInstanceOfSatisfying(DevOpsHubException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.LOCKED));
+    }
+
+    @Test
+    void disabledAccountCannotLogin() {
+        User u = user("alice", "Password1");
+        u.setEnabled(false);
+        when(users.findByUsername("alice")).thenReturn(Optional.of(u));
+
+        assertThatThrownBy(() -> service.login(new LoginRequest("alice", "Password1")))
+                .isInstanceOfSatisfying(DevOpsHubException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test
+    void refreshRotatesTheToken() {
+        User u = user("alice", "Password1");
+        RefreshToken stored = new RefreshToken(u, TokenService.hash("raw"), NOW.plusSeconds(60));
+        when(refreshTokens.findByTokenHashWithUser(TokenService.hash("raw"))).thenReturn(Optional.of(stored));
+        TokenResponse next = new TokenResponse("a2", "r2", "Bearer", 900, UserResponse.from(u));
+        when(tokenService.issue(u)).thenReturn(next);
+
+        assertThat(service.refresh(new RefreshRequest("raw"))).isSameAs(next);
+        assertThat(stored.isRevoked()).isTrue();
+    }
+
+    @Test
+    void reusingARevokedRefreshTokenRevokesAllSessions() {
+        User u = user("alice", "Password1");
+        RefreshToken stored = new RefreshToken(u, TokenService.hash("raw"), NOW.plusSeconds(60));
+        stored.revoke();
+        when(refreshTokens.findByTokenHashWithUser(TokenService.hash("raw"))).thenReturn(Optional.of(stored));
+
+        assertThatThrownBy(() -> service.refresh(new RefreshRequest("raw"))).isInstanceOf(DevOpsHubException.class);
+        verify(refreshTokens).revokeAllForUser(any());
+    }
+
+    @Test
+    void expiredRefreshTokenIsRejected() {
+        User u = user("alice", "Password1");
+        RefreshToken stored = new RefreshToken(u, TokenService.hash("raw"), NOW.minusSeconds(1));
+        when(refreshTokens.findByTokenHashWithUser(TokenService.hash("raw"))).thenReturn(Optional.of(stored));
+
+        assertThatThrownBy(() -> service.refresh(new RefreshRequest("raw"))).isInstanceOf(DevOpsHubException.class);
     }
 }

@@ -1,70 +1,63 @@
 package com.devopshub.auth.controller;
 
-import com.devopshub.auth.dto.AuthRequest;
-import com.devopshub.auth.dto.AuthResponse;
+import com.devopshub.auth.dto.LoginRequest;
+import com.devopshub.auth.dto.MeResponse;
+import com.devopshub.auth.dto.RefreshRequest;
 import com.devopshub.auth.dto.RegisterRequest;
+import com.devopshub.auth.dto.TokenResponse;
+import com.devopshub.auth.dto.UserResponse;
 import com.devopshub.auth.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * REST Controller: Exposes public authentication endpoints for user onboarding and token generation.
- */
 @RestController
 @RequestMapping("/api/auth")
-@Tag(name = "Authentication", description = "User registration, identity management, and JWT token issuance")
+@Tag(name = "Authentication")
 public class AuthController {
 
     private final AuthService authService;
 
-    /**
-     * Caption: Constructor Injection
-     * Injects the AuthService dependency.
-     */
     public AuthController(AuthService authService) {
         this.authService = authService;
     }
 
-    /**
-     * Caption: POST /api/auth/register (User Registration)
-     * Handles HTTP POST requests to create a new user account with hashed password and issue JWT token.
-     * Returns HTTP 201 Created on success.
-     */
     @PostMapping("/register")
-    @Operation(summary = "Register a new user", description = "Creates a new user account with BCrypt password hashing and returns an initial JWT token.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "201", description = "User registered successfully"),
-        @ApiResponse(responseCode = "400", description = "Validation failed for request body"),
-        @ApiResponse(responseCode = "409", description = "Username already exists")
-    })
-    public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
-        AuthResponse response = authService.register(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Register a new user (role USER)")
+    public UserResponse register(@Valid @RequestBody RegisterRequest request) {
+        return authService.register(request);
     }
 
-    /**
-     * Caption: POST /api/auth/login (User Authentication)
-     * Handles HTTP POST requests to authenticate credentials and return a signed JWT token.
-     * Returns HTTP 200 OK or 401 Unauthorized.
-     */
     @PostMapping("/login")
-    @Operation(summary = "Authenticate user credentials", description = "Validates username and password, then issues a signed JWT token.")
-    @ApiResponses({
-        @ApiResponse(responseCode = "200", description = "Authentication successful"),
-        @ApiResponse(responseCode = "400", description = "Validation failed for request body"),
-        @ApiResponse(responseCode = "401", description = "Invalid username or password")
-    })
-    public ResponseEntity<AuthResponse> login(@Valid @RequestBody AuthRequest request) {
-        AuthResponse response = authService.login(request);
-        return ResponseEntity.ok(response);
+    @Operation(summary = "Authenticate and receive access + refresh tokens")
+    public TokenResponse login(@Valid @RequestBody LoginRequest request) {
+        return authService.login(request);
+    }
+
+    @PostMapping("/refresh")
+    @Operation(summary = "Exchange a refresh token for a new token pair (rotation)")
+    public TokenResponse refresh(@Valid @RequestBody RefreshRequest request) {
+        return authService.refresh(request);
+    }
+
+    @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Revoke a refresh token")
+    public void logout(@Valid @RequestBody RefreshRequest request) {
+        authService.logout(request);
+    }
+
+    @GetMapping("/me")
+    @Operation(summary = "Current user and team memberships")
+    public MeResponse me() {
+        return authService.me();
     }
 }

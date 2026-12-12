@@ -1,85 +1,140 @@
 package com.devopshub.auth.service;
 
-import org.springframework.security.authentication.BadCredentialsException;
+import com.devopshub.auth.config.AuthProperties;
+import com.devopshub.auth.dto.LoginRequest;
+import com.devopshub.auth.dto.MeResponse;
+import com.devopshub.auth.dto.MembershipResponse;
+import com.devopshub.auth.dto.RefreshRequest;
+import com.devopshub.auth.dto.RegisterRequest;
+import com.devopshub.auth.dto.TokenResponse;
+import com.devopshub.auth.dto.UserResponse;
+import com.devopshub.auth.entity.RefreshToken;
+import com.devopshub.auth.entity.Role;
+import com.devopshub.auth.entity.User;
+import com.devopshub.auth.repository.RefreshTokenRepository;
+import com.devopshub.auth.repository.TeamMembershipRepository;
+import com.devopshub.auth.repository.UserRepository;
+import com.devopshub.common.error.DevOpsHubException;
+import com.devopshub.common.security.CurrentUser;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.devopshub.auth.dto.AuthRequest;
-import com.devopshub.auth.dto.AuthResponse;
-import com.devopshub.auth.dto.RegisterRequest;
-import com.devopshub.auth.entity.User;
-import com.devopshub.auth.exception.DuplicateResourceException;
-import com.devopshub.auth.repository.UserRepository;
-import com.devopshub.auth.security.JwtUtil;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 
-/**
- * Service Layer: Encapsulates user registration, secure BCrypt password hashing,
- * credential validation, and JWT token issuance.
- */
 @Service
-@Transactional
 public class AuthService {
 
-    private final UserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
-    private final JwtUtil jwtUtil;
+    private static final String INVALID_CREDENTIALS = "Invalid username or password";
 
-    /**
-     * Caption: Constructor Injectiona
-     * Injects UserRepository for persistence, PasswordEncoder for BCrypt hashing, and JwtUtil for token creation.
-     */
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtUtil jwtUtil) {
-        this.userRepository = userRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.jwtUtil = jwtUtil;
+    private final UserRepository users;
+    private final RefreshTokenRepository refreshTokens;
+    private final TeamMembershipRepository memberships;
+    private final TokenService tokenService;
+    private final PasswordEncoder encoder;
+    private final AuthProperties props;
+    private final Clock clock;
+    /** Valid BCrypt hash used to keep response time similar when the username does not exist. */
+    private final String dummyHash;
+
+    public AuthService(UserRepository users, RefreshTokenRepository refreshTokens, TeamMembershipRepository memberships,
+                       TokenService tokenService, PasswordEncoder encoder, AuthProperties props, Clock clock) {
+        this.users = users;
+        this.refreshTokens = refreshTokens;
+        this.memberships = memberships;
+        this.tokenService = tokenService;
+        this.encoder = encoder;
+        this.props = props;
+        this.clock = clock;
+        this.dummyHash = encoder.encode("timing-equalizer");
     }
 
-    /**
-     * Caption: Register New User
-     * Verifies that the desired username is unique, hashes the raw password using BCrypt,
-     * persists the user entity to the PostgreSQL devopshub_auth database, and issues an initial JWT token.
-     *
-     * @param request The registration DTO containing username, raw password, and optional role
-     * @return AuthResponse Containing the signed JWT token, username, and assigned role
-     * @throws DuplicateResourceException If the username already exists
-     */
-    public AuthResponse register(RegisterRequest request) {
-        if (userRepository.existsByUsername(request.getUsername())) {
-            throw new DuplicateResourceException("Username '" + request.getUsername() + "' is already taken");
+    /** Self-registration always creates a plain USER. Elevation is an ADMIN-only operation. */
+    @Transactional
+    public UserResponse register(RegisterRequest request) {
+        String username = request.username().trim().toLowerCase();
+        String email = request.email().trim().toLowerCase();
+        if (users.existsByUsername(username)) {
+            throw DevOpsHubException.conflict("USERNAME_TAKEN", "Username '" + username + "' is already taken");
         }
-
-        String encodedPassword = passwordEncoder.encode(request.getPassword());
-        String role = (request.getRole() != null && !request.getRole().isBlank())
-                ? request.getRole().toUpperCase()
-                : "USER";
-
-        User user = new User(request.getUsername(), encodedPassword, role);
-        User savedUser = userRepository.save(user);
-
-        String token = jwtUtil.generateToken(savedUser.getUsername(), savedUser.getRole());
-        return new AuthResponse(token, savedUser.getUsername(), savedUser.getRole());
+        if (users.existsByEmail(email)) {
+            throw DevOpsHubException.conflict("EMAIL_TAKEN", "Email is already registered");
+        }
+        User saved = users.save(new User(username, email, encoder.encode(request.password()), Role.USER));
+        return UserResponse.from(saved);
     }
 
-    /**
-     * Caption: Authenticate / Login User
-     * Verifies user existence by username, compares the raw password against the stored BCrypt hash,
-     * and returns a signed JWT token if authentication succeeds.
-     *
-     * @param request The login DTO containing username and raw password
-     * @return AuthResponse Containing the signed JWT token, username, and role
-     * @throws BadCredentialsException If the username does not exist or password does not match
-     */
+    /** Failed attempts must persist even though we throw, hence noRollbackFor. */
+    @Transactional(noRollbackFor = DevOpsHubException.class)
+    public TokenResponse login(LoginRequest request) {
+        Instant now = Instant.now(clock);
+        User user = users.findByUsername(request.username().trim().toLowerCase()).orElse(null);
+        if (user == null) {
+            encoder.matches(request.password(), dummyHash);
+            throw DevOpsHubException.unauthorized(INVALID_CREDENTIALS);
+        }
+        if (user.isLocked(now)) {
+            throw new DevOpsHubException(HttpStatus.LOCKED, "ACCOUNT_LOCKED",
+                    "Account temporarily locked after too many failed attempts. Try again later.");
+        }
+        if (!encoder.matches(request.password(), user.getPasswordHash())) {
+            registerFailure(user, now);
+            throw DevOpsHubException.unauthorized(INVALID_CREDENTIALS);
+        }
+        if (!user.isEnabled()) {
+            throw DevOpsHubException.forbidden("Account is disabled");
+        }
+        user.setFailedLoginAttempts(0);
+        user.setLockedUntil(null);
+        return tokenService.issue(user);
+    }
+
+    /** Rotates the refresh token. Re-use of an already revoked token revokes every session of that user. */
+    @Transactional(noRollbackFor = DevOpsHubException.class)
+    public TokenResponse refresh(RefreshRequest request) {
+        RefreshToken token = refreshTokens.findByTokenHashWithUser(TokenService.hash(request.refreshToken()))
+                .orElseThrow(() -> DevOpsHubException.unauthorized("Invalid refresh token"));
+        Instant now = Instant.now(clock);
+        if (token.isRevoked()) {
+            refreshTokens.revokeAllForUser(token.getUser().getId());
+            throw DevOpsHubException.unauthorized("Refresh token has been revoked");
+        }
+        if (!token.isUsable(now)) {
+            throw DevOpsHubException.unauthorized("Refresh token has expired");
+        }
+        User user = token.getUser();
+        if (!user.isEnabled()) {
+            throw DevOpsHubException.forbidden("Account is disabled");
+        }
+        token.revoke();
+        return tokenService.issue(user);
+    }
+
+    @Transactional
+    public void logout(RefreshRequest request) {
+        refreshTokens.findByTokenHashWithUser(TokenService.hash(request.refreshToken()))
+                .ifPresent(RefreshToken::revoke);
+    }
+
     @Transactional(readOnly = true)
-    public AuthResponse login(AuthRequest request) {
-        User user = userRepository.findByUsername(request.getUsername())
-                .orElseThrow(() -> new BadCredentialsException("Invalid username or password"));
+    public MeResponse me() {
+        Long id = CurrentUser.require().id();
+        User user = users.findById(id).orElseThrow(() -> DevOpsHubException.unauthorized("User no longer exists"));
+        List<MembershipResponse> teams = memberships.findByUserIdWithTeam(id).stream()
+                .map(MembershipResponse::from).toList();
+        return new MeResponse(UserResponse.from(user), teams);
+    }
 
-        if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
-            throw new BadCredentialsException("Invalid username or password");
+    private void registerFailure(User user, Instant now) {
+        int attempts = user.getFailedLoginAttempts() + 1;
+        if (attempts >= props.maxFailedLogins()) {
+            user.setLockedUntil(now.plus(Duration.ofMinutes(props.lockMinutes())));
+            attempts = 0;
         }
-
-        String token = jwtUtil.generateToken(user.getUsername(), user.getRole());
-        return new AuthResponse(token, user.getUsername(), user.getRole());
+        user.setFailedLoginAttempts(attempts);
     }
 }

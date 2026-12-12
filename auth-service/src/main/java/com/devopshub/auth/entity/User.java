@@ -1,70 +1,63 @@
 package com.devopshub.auth.entity;
 
-import jakarta.persistence.*;
+import com.devopshub.common.persistence.BaseEntity;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Table;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 
-/**
- * Domain Entity: Represents a registered user with salted BCrypt password hash and security role.
- * Stored in PostgreSQL database: devopshub_auth.
- */
 @Entity
 @Table(name = "users")
-public class User {
+public class User extends BaseEntity {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Column(nullable = false, unique = true)
+    @Column(nullable = false, unique = true, length = 50)
     private String username;
 
-    @Column(nullable = false)
-    private String password;
+    @Column(nullable = false, unique = true)
+    private String email;
+
+    @Column(name = "password_hash", nullable = false, length = 100)
+    private String passwordHash;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private Role role = Role.USER;
 
     @Column(nullable = false)
-    private String role = "USER";
+    private boolean enabled = true;
 
-    @Column(name = "created_at", nullable = false, updatable = false)
-    private LocalDateTime createdAt;
+    @Column(name = "failed_login_attempts", nullable = false)
+    private int failedLoginAttempts;
 
-    /**
-     * Caption: PrePersist Lifecycle Hook
-     * Sets the creation timestamp immediately prior to INSERT.
-     */
-    @PrePersist
-    protected void onCreate() {
-        this.createdAt = LocalDateTime.now();
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
+
+    protected User() {
     }
 
-    /**
-     * Caption: Default No-Args Constructor
-     * Required by Hibernate for reflection-based entity instantiation.
-     */
-    public User() {}
-
-    /**
-     * Caption: Parameterized Domain Constructor
-     * Used by the service layer to construct new user records with encoded passwords.
-     */
-    public User(String username, String password, String role) {
+    public User(String username, String email, String passwordHash, Role role) {
         this.username = username;
-        this.password = password;
-        this.role = role != null ? role : "USER";
+        this.email = email;
+        this.passwordHash = passwordHash;
+        this.role = role;
     }
 
-    public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
+    public boolean isLocked(Instant now) {
+        return lockedUntil != null && lockedUntil.isAfter(now);
+    }
 
     public String getUsername() { return username; }
-    public void setUsername(String username) { this.username = username; }
-
-    public String getPassword() { return password; }
-    public void setPassword(String password) { this.password = password; }
-
-    public String getRole() { return role; }
-    public void setRole(String role) { this.role = role; }
-
-    public LocalDateTime getCreatedAt() { return createdAt; }
-    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+    public String getEmail() { return email; }
+    public String getPasswordHash() { return passwordHash; }
+    public Role getRole() { return role; }
+    public void setRole(Role role) { this.role = role; }
+    public boolean isEnabled() { return enabled; }
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public int getFailedLoginAttempts() { return failedLoginAttempts; }
+    public void setFailedLoginAttempts(int failedLoginAttempts) { this.failedLoginAttempts = failedLoginAttempts; }
+    public Instant getLockedUntil() { return lockedUntil; }
+    public void setLockedUntil(Instant lockedUntil) { this.lockedUntil = lockedUntil; }
 }

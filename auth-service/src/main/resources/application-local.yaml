@@ -1,0 +1,13 @@
+# Local development defaults ONLY. Real environments must provide these through env vars.
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:127.0.0.1}:${DB_PORT:5432}/${DB_NAME:devopshub}?currentSchema=auth
+    username: ${DB_USER:devopshub}
+    password: ${DB_PASSWORD:devopshub}
+
+devopshub:
+  jwt:
+    secret: ${JWT_SECRET:local-dev-only-secret-change-me-0123456789abcdef}
+  admin:
+    username: ${ADMIN_USERNAME:admin}
+    password: ${ADMIN_PASSWORD:Admin12345}
